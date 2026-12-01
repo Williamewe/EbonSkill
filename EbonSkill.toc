@@ -1,7 +1,8 @@
 ## Interface: 30300
 ## Title: EbonSkill
-## Notes: Bulk-press infinite skill-tree nodes (Endless Harvest and the like). /inf <name> <count>
+## Notes: Bulk-buy ranks in endless skill-tree nodes from a menu next to the tree, or /inf <name> <count>
 ## Author: Williamewe
-## Version: 1.0
+## Version: 1.1
 ## OptionalDeps: ProjectEbonhold
+## SavedVariables: EbonSkillDB
 EbonSkill.lua

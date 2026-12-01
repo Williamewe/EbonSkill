@@ -15,9 +15,23 @@ Put the folder in `Interface\AddOns\` and make sure it is named **`EbonSkill`**.
 
 ## Use
 
-- Open the skill tree, then use the chat commands:
-  - `/inf <name> <count>` - e.g. `/inf endless harvest 500`
-  - `/inf list` - the infinite nodes on your tree
-  - `/inf help`
+Open the skill tree. The **EbonSkill** menu shows up on its right:
+
+1. Click one of the endless nodes in the list (it shows each node's rank, the next rank's
+   cost and how many more ranks you can afford).
+2. Type how many ranks you want (or press **Max**).
+3. Press **Go**. It fills that many ranks, or stops when you run out of currency.
+   Press **Stop** to stop early.
+4. When it's done, the menu tells you to press **Apply Changes** on the tree. Until you do,
+   nothing is saved.
+
+The **-** button folds the menu down to its title bar.
+
+Chat commands:
+
+- `/inf <name> <count>` - e.g. `/inf endless harvest 500`
+- `/inf list` - the infinite nodes on your tree
+- `/inf stop` - stop a run
+- `/inf help`
 
 A node that is still locked must be clicked once by hand first.
