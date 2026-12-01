@@ -1,0 +1,7 @@
+## Interface: 30300
+## Title: EbonSkill
+## Notes: Bulk-press infinite skill-tree nodes (Endless Harvest and the like). /inf <name> <count>
+## Author: Williamewe
+## Version: 1.0
+## OptionalDeps: ProjectEbonhold
+EbonSkill.lua
