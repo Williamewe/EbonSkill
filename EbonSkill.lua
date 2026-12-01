@@ -221,6 +221,7 @@ local function makeMenu()
   m:Hide()
   m:SetClampedToScreen(true)
   m:SetWidth(PANEL_W)
+  m:SetHeight(200)   -- real height comes from RefreshMenu; never start at 0 (invisible)
   m:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
                   tile = true, tileSize = 16, edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
   m:SetBackdropColor(0, 0, 0, 0.9)
@@ -433,25 +434,30 @@ function RefreshMenu()
   m:SetHeight(28 + listH + 94 + statusH + 10)
 end
 
--- dock to the right of the skill tree window (whichever right edge is further out)
+-- Dock beside the skill tree: outside on the right if there's room, else outside on the left,
+-- else (the tree fills the screen, e.g. maximized) inside the tree's top-right corner.
+-- Edges are compared in screen pixels: the tree may have a different scale than UIParent.
 local function dock()
   local tree = _G.skillTreeFrame
-  local anchor = tree
-  local cj = _G.CollectionsJournal
-  if cj and cj:IsVisible() and cj:GetRight() and tree:GetRight() and cj:GetRight() > tree:GetRight() then
-    anchor = cj
-  end
+  local ts, us = tree:GetEffectiveScale(), UIParent:GetEffectiveScale()
+  local screenW = UIParent:GetWidth() * us
+  local need = (PANEL_W + 12) * us
+  local right, left = (tree:GetRight() or 0) * ts, (tree:GetLeft() or 0) * ts
   menu:ClearAllPoints()
-  menu:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 6, -24)
+  if screenW - right >= need then
+    menu:SetPoint("TOPLEFT", tree, "TOPRIGHT", 6, -24)
+  elseif left >= need then
+    menu:SetPoint("TOPRIGHT", tree, "TOPLEFT", -6, -24)
+  else
+    menu:SetPoint("TOPRIGHT", tree, "TOPRIGHT", -14, -100)
+  end
 end
 
 -- show/hide with the tree, and keep ranks/costs current while it's up
 local watcher = CreateFrame("Frame")
 local acc = 0
-watcher:SetScript("OnUpdate", function(_, elapsed)
-  acc = acc + elapsed
-  if acc < 0.25 then return end
-  acc = 0
+local lastErr
+local function watch()
   if treeOpen() then
     menu = menu or makeMenu()
     if not menu:IsShown() then
@@ -475,6 +481,27 @@ watcher:SetScript("OnUpdate", function(_, elapsed)
     if not run then RefreshMenu() end
   elseif menu and menu:IsShown() then
     menu:Hide()
+  end
+end
+watcher:SetScript("OnUpdate", function(_, elapsed)
+  acc = acc + elapsed
+  if acc < 0.25 then return end
+  acc = 0
+  local ok, err = pcall(watch)
+  if not ok and err ~= lastErr then   -- report each distinct error once, don't spam
+    lastErr = err
+    say("|cffff6060menu error:|r " .. tostring(err))
+  end
+end)
+
+-- re-dock when the tree is resized (maximize button)
+local docked = CreateFrame("Frame")
+docked:RegisterEvent("PLAYER_LOGIN")
+docked:SetScript("OnEvent", function()
+  say("loaded. Open the skill tree for the menu, or type |cffffd100/inf help|r.")
+  local tree = _G.skillTreeFrame
+  if tree and tree.HookScript then
+    tree:HookScript("OnSizeChanged", function() if menu and menu:IsShown() then dock() end end)
   end
 end)
 
