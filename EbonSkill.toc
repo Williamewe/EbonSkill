@@ -2,7 +2,7 @@
 ## Title: EbonSkill
 ## Notes: Bulk-buy ranks in endless skill-tree nodes from a menu next to the tree, or /inf <name> <count>
 ## Author: Williamewe
-## Version: 1.1
+## Version: 1.2
 ## OptionalDeps: ProjectEbonhold
 ## SavedVariables: EbonSkillDB
 EbonSkill.lua

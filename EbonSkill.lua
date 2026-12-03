@@ -10,13 +10,15 @@
 -- It stops early, on its own, the moment a click is refused (you cannot afford the next
 -- rank), and tells you how many ranks it actually added.
 --
--- Only infinite nodes (the golden "wells", e.g. Endless Harvest) are targeted. A node that
--- is still locked must be unlocked with one manual click first.
+-- Listed: Endless Vitality, Growth, Bastion and Harvest, plus the endless class nodes of the
+-- class picked in the drop-down. Nodes the game locks (a manual first click, every Soul Ash
+-- milestone, class level 90, linked nodes at rank 50) show why and can't be pressed.
 
 local PER_FRAME = 8        -- clicks attempted per frame, so the client never freezes
 local MAX_CLICKS = 100000  -- safety cap for a single run (just run it again for more)
 local PANEL_W = 236
 local ROW_H = 24
+local CLASS_BAR_H = 30
 
 local menu            -- the panel, built on first need
 local run             -- active job, nil when idle
@@ -59,22 +61,109 @@ local function rankOf(btn)
   return ok and r or nil
 end
 
--- Every infinite node currently on the canvas.
-local function infiniteNodes()
-  local canvas = _G.skillTreeCanvas
-  local list = {}
-  if not canvas then return list end
-  for _, b in ipairs({ canvas:GetChildren() }) do
-    if b.id and b.spells and b.soulPointsCosts and b.infinite then
-      list[#list + 1] = b
-    end
+-- The endless nodes worth bulk-buying: the four general wells, then the class nodes of one class
+-- (picked in the menu's drop-down; your own class by default). The capped rings around the Soul
+-- Ash Well (Stamina/Main Stat on Gear, Critical Damage... 50 ranks each) and Endless
+-- Craftsmanship are left out on purpose.
+local CORE_IDS = { 2000, 2002, 30000, 30112 }   -- Endless Vitality, Growth, Bastion, Harvest
+-- class nodes 32010-32039 (3 per class, one per spec): node id -> class id. The game's own table
+-- (ProjectEbonhold.SkillTree.InfiniteTiers.CLASS_NODE) wins when it exists.
+local CLASS_NODE_FALLBACK = {}
+do
+  local classes = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 11 }
+  for i, cid in ipairs(classes) do
+    for s = 0, 2 do CLASS_NODE_FALLBACK[32010 + (i - 1) * 3 + s] = cid end
   end
-  table.sort(list, function(a, b) return a.id < b.id end)
-  return list
+end
+local CLASS_TOKEN = { [1] = "WARRIOR", [2] = "PALADIN", [3] = "HUNTER", [4] = "ROGUE", [5] = "PRIEST",
+  [6] = "DEATHKNIGHT", [7] = "SHAMAN", [8] = "MAGE", [9] = "WARLOCK", [11] = "DRUID" }
+local CLASS_ORDER = { 6, 11, 3, 8, 2, 5, 4, 7, 9, 1 }   -- alphabetical in English
+
+local function tiers()
+  local pe = _G.ProjectEbonhold
+  return pe and pe.SkillTree and pe.SkillTree.InfiniteTiers
+end
+
+local function classNodeMap()
+  local it = tiers()
+  return (it and it.CLASS_NODE) or CLASS_NODE_FALLBACK
+end
+
+local function className(cid)
+  local token = CLASS_TOKEN[cid]
+  return (token and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or token or ("class " .. tostring(cid))
+end
+
+local function playerClassId()
+  local _, token = UnitClass("player")
+  for cid, t in pairs(CLASS_TOKEN) do if t == token then return cid end end
+  return 1
+end
+
+local function chosenClass()
+  local c = db().class
+  if not (c and CLASS_TOKEN[c]) then c = playerClassId() end
+  return c
+end
+
+-- Every endless node button on the canvas, by node id.
+local function buttonsById()
+  local canvas = _G.skillTreeCanvas
+  local map = {}
+  if not canvas then return map end
+  for _, b in ipairs({ canvas:GetChildren() }) do
+    if b.id and b.spells and b.soulPointsCosts and b.infinite then map[b.id] = b end
+  end
+  return map
+end
+
+-- The nodes the menu lists, in order: the four wells, then the chosen class's nodes.
+-- Returns the list and how many of them are core (the rest are class nodes).
+local function infiniteNodes()
+  local map, list = buttonsById(), {}
+  for _, id in ipairs(CORE_IDS) do
+    if map[id] then list[#list + 1] = map[id] end
+  end
+  local core = #list
+  local cid, classIds = chosenClass(), {}
+  for id, c in pairs(classNodeMap()) do
+    if c == cid and map[id] then classIds[#classIds + 1] = id end
+  end
+  table.sort(classIds)
+  for _, id in ipairs(classIds) do list[#list + 1] = map[id] end
+  return list, core
 end
 
 local function nodeById(id)
-  for _, b in ipairs(infiniteNodes()) do if b.id == id then return b end end
+  for _, b in ipairs((infiniteNodes())) do if b.id == id then return b end end
+end
+
+-- Why the next rank can't be bought, or nil. "locked" = the tree's own lock (click it once by
+-- hand); the rest come from the game's infinite-node tiers: "milestones" (every Soul Ash
+-- milestone first), "classlevel" (class level 90 in that class tree), "parents" (linked nodes at 50).
+local function blockOf(btn)
+  if btn.state == "locked" then return "locked" end
+  local it, b = tiers(), bridge()
+  if it and it.BlockReason and b and b.Rank then
+    local ok, reason = pcall(it.BlockReason, btn.id, (b.Rank(btn.id) or 0) + 1, b.Rank)
+    if ok then return reason end
+  end
+  return btn.infiniteBlock
+end
+
+local SHORT_BLOCK = { locked = "locked", milestones = "locked", classlevel = "class 90", parents = "needs 50" }
+
+local function blockText(btn, reason, display)
+  if reason == "locked" then
+    return display .. " is still locked. Click it once on the tree to unlock it."
+  end
+  local it, b = tiers(), bridge()
+  local txt
+  if it and it.BlockText then
+    local ok, t = pcall(it.BlockText, reason, btn.id, b and b.Rank)
+    if ok then txt = t end
+  end
+  return display .. ": " .. (txt or "locked by the game.")
 end
 
 -- The game's own search matches a node by the GetSpellInfo name of each of its spells.
@@ -100,8 +189,11 @@ local function costInfo(btn)
     local currency = b.Currency(btn)
     local pool = b.Pool(currency) or 0
     local nextCost = b.Cost(btn, rank + 1)
+    local it = tiers()
+    local cap = it and it.MaxRank and it.MaxRank(btn.id)   -- 50 on capped tiers, nil = no cap
+    local limit = cap and math.max(cap - rank, 0) or MAX_CLICKS
     local n, spent = 0, 0
-    while n < MAX_CLICKS do
+    while n < limit do
       local c = b.Cost(btn, rank + n + 1)
       if c < 1 and n > 50 then break end   -- never spin on free ranks
       if spent + c > pool then break end
@@ -173,8 +265,10 @@ local function step()
 
     local after = beforeRank and rankOf(run.btn) or poolSnapshot()
     if after == before then
-      -- the game refused the click: you cannot afford the next rank
-      return finish("Stopped: out of currency for the next rank.")
+      -- the game refused the click: a lock on the next rank, its cap, or not enough currency
+      local reason = blockOf(run.btn)
+      if reason then return finish("Stopped: " .. blockText(run.btn, reason, run.display)) end
+      return finish("Stopped: out of currency for the next rank (or the node is at its cap).")
     end
     run.added = run.added + 1
   end
@@ -188,9 +282,8 @@ local function startOn(btn, want)
   if run then return "Already pressing a node; let it finish." end
   if not treeOpen() then return "Open the skill tree first." end
   local _, display = namesOf(btn)
-  if btn.state == "locked" then
-    return display .. " is still locked. Click it once by hand to unlock it, then try again."
-  end
+  local reason = blockOf(btn)
+  if reason then return blockText(btn, reason, display) end
   if UnitAffectingCombat("player") then return "You can't do this in combat." end
   if not want or want < 1 then return "Type how many ranks you want." end
 
@@ -259,6 +352,34 @@ local function makeMenu()
 
   m.rows = {}
 
+  -- class section: a label and a class drop-down, placed under the four wells by RefreshMenu
+  local classBar = CreateFrame("Frame", nil, body)
+  classBar:SetSize(PANEL_W, CLASS_BAR_H)
+  m.classBar = classBar
+  local classLabel = classBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  classLabel:SetPoint("LEFT", 10, 0)
+  classLabel:SetText("Class nodes:")
+  local drop = CreateFrame("Frame", "EbonSkillClassDrop", classBar, "UIDropDownMenuTemplate")
+  drop:SetPoint("LEFT", classLabel, "RIGHT", -8, -2)
+  UIDropDownMenu_SetWidth(drop, 110)
+  UIDropDownMenu_Initialize(drop, function()
+    for _, cid in ipairs(CLASS_ORDER) do
+      local info = UIDropDownMenu_CreateInfo()
+      info.text = className(cid)
+      info.checked = (cid == chosenClass())
+      info.func = function()
+        if run then return end
+        db().class = cid
+        db().selected = nil
+        UIDropDownMenu_SetText(drop, className(cid))
+        RefreshMenu()
+      end
+      UIDropDownMenu_AddButton(info)
+    end
+  end)
+  UIDropDownMenu_SetText(drop, className(chosenClass()))
+  m.drop = drop
+
   -- everything below the list hangs off this anchor, which moves with the list's length
   local lower = CreateFrame("Frame", nil, body)
   lower:SetSize(PANEL_W, 150)
@@ -324,8 +445,7 @@ local function getRow(i)
   local row = menu.rows[i]
   if row then return row end
   row = CreateFrame("Button", nil, menu.body)
-  row:SetSize(PANEL_W - 16, ROW_H - 2)
-  row:SetPoint("TOPLEFT", 8, -18 - (i - 1) * ROW_H)
+  row:SetSize(PANEL_W - 16, ROW_H - 2)   -- placed by RefreshMenu (the class bar sits between)
   row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
                     edgeSize = 10, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
   row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
@@ -365,25 +485,41 @@ function RefreshMenu()
   end
   m.body:Show()
 
-  local nodes = infiniteNodes()
+  local nodes, core = infiniteNodes()
   local selected = db().selected and nodeById(db().selected)
   if not selected and nodes[1] then
-    -- default to the first unlocked node
-    for _, b in ipairs(nodes) do if b.state ~= "locked" then selected = b; break end end
+    -- default to the first node that isn't locked
+    for _, b in ipairs(nodes) do if not blockOf(b) then selected = b; break end end
     selected = selected or nodes[1]
     db().selected = selected.id
   end
 
+  -- layout: wells, then the class bar, then the class rows
+  local y = -18
+  local barPlaced = false
+  local function placeBar()
+    m.classBar:ClearAllPoints()
+    m.classBar:SetPoint("TOPLEFT", m.body, "TOPLEFT", 0, y - 2)
+    y = y - CLASS_BAR_H
+    barPlaced = true
+  end
+  UIDropDownMenu_SetText(m.drop, className(chosenClass()))
+
   for i, btn in ipairs(nodes) do
+    if i == core + 1 then placeBar() end
     local row = getRow(i)
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", m.body, "TOPLEFT", 8, y)
+    y = y - ROW_H
     local _, display, icon = namesOf(btn)
     row.nodeId = btn.id
     row.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     row.name:SetText(display)
-    local locked = btn.state == "locked"
+    local block = blockOf(btn)
+    local locked = block ~= nil
     local rk = rankOf(btn)
     if locked then
-      row.rank:SetText("|cffff6060locked|r")
+      row.rank:SetText("|cffff6060" .. (SHORT_BLOCK[block] or "locked") .. "|r")
     else
       row.rank:SetText(rk and ("rank " .. fmt(rk)) or "")
     end
@@ -399,18 +535,20 @@ function RefreshMenu()
     row:Show()
   end
   for i = #nodes + 1, #m.rows do m.rows[i]:Hide() end
-  if #nodes == 0 then m.empty:Show() else m.empty:Hide() end
+  if #nodes == 0 then m.empty:Show(); y = y - ROW_H else m.empty:Hide() end
+  if not barPlaced then placeBar() end   -- no class rows (or no nodes): the bar still shows
 
-  local listH = 18 + math.max(#nodes, 1) * ROW_H + 8
+  local listH = -y + 8
   m.lower:ClearAllPoints()
   m.lower:SetPoint("TOPLEFT", m.body, "TOPLEFT", 0, -listH)
 
   -- info on the picked node
   local info = ""
+  local selBlock = selected and blockOf(selected)
   if selected then
     local _, display = namesOf(selected)
-    if selected.state == "locked" then
-      info = "|cffff6060" .. display .. " is locked.|r\nClick it once on the tree to unlock it."
+    if selBlock then
+      info = "|cffff6060" .. blockText(selected, selBlock, display) .. "|r"
     else
       local ci = costInfo(selected)
       if ci then
@@ -425,7 +563,7 @@ function RefreshMenu()
 
   local busy = run ~= nil
   m.go:SetText(busy and "Stop" or "Go")
-  local canGo = busy or (selected and selected.state ~= "locked")
+  local canGo = busy or (selected and not selBlock)
   if canGo then m.go:Enable() else m.go:Disable() end
   if busy then m.max:Disable() else m.max:Enable() end
 
@@ -512,11 +650,11 @@ local function listNodes()
     say("No infinite nodes are on the tree right now.")
     return
   end
-  say("Infinite nodes you can press:")
+  say("Endless nodes you can press (class nodes: " .. className(chosenClass()) .. ", change it in the menu):")
   for _, b in ipairs(nodes) do
     local _, display = namesOf(b)
-    local locked = (b.state == "locked") and " |cffff6060(locked - click it once first)|r" or ""
-    say("  - " .. display .. locked)
+    local block = blockOf(b)
+    say("  - " .. display .. (block and (" |cffff6060(" .. blockText(b, block, display) .. ")|r") or ""))
   end
 end
 
